@@ -1148,16 +1148,16 @@
         },
         {
             "name": "tinymce/tinymce",
-            "version": "8.10.2",
+            "version": "8.11.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/tinymce/tinymce-dist.git",
-                "reference": "62d608aac401d450ab586dbd946bf0caead3434f"
+                "reference": "adce78c25c191077a35bb6cd8f7dc0f75308eb05"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/tinymce/tinymce-dist/zipball/62d608aac401d450ab586dbd946bf0caead3434f",
-                "reference": "62d608aac401d450ab586dbd946bf0caead3434f",
+                "url": "https://api.github.com/repos/tinymce/tinymce-dist/zipball/adce78c25c191077a35bb6cd8f7dc0f75308eb05",
+                "reference": "adce78c25c191077a35bb6cd8f7dc0f75308eb05",
                 "shasum": ""
             },
             "type": "component",
@@ -1201,10 +1201,10 @@
                 "wysiwyg"
             ],
             "support": {
-                "source": "https://github.com/tinymce/tinymce-dist/tree/8.10.2"
+                "source": "https://github.com/tinymce/tinymce-dist/tree/8.11.1"
             },
-            "time": "2026-11-11T01:29:57+00:00",
-            "published-time": "2026-11-11T01:30:05+00:00"
+            "time": "2026-12-03T03:30:51+00:00",
+            "published-time": "2026-12-03T03:31:03+00:00"
         }
     ],
     "packages-dev": [
