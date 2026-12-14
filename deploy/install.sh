@@ -75,6 +75,8 @@ SETTINGS=/etc/$INSTANCE/install.conf
 NO_HTTPS="${NO_HTTPS:-0}"
 # Default directory of the original score sheets (part of the backup).
 SCORE_SHEETS=/var/lib/$INSTANCE/score-sheets
+# Default directory of the images of the content (part of the backup as well).
+MEDIA=/var/lib/$INSTANCE/media
 SESSIONS=/var/lib/$INSTANCE/sessions
 
 # --- Settings (taken over from the first run on updates) -------------------------
@@ -208,7 +210,7 @@ if [[ $SOURCE != "$TARGET" ]]; then
         --exclude '.git/' --exclude '.claude/' --exclude 'vendor/' \
         --exclude 'tests/' --exclude '.local/' --exclude 'stdout.txt' \
         --exclude 'phpunit.xml' --exclude '.phpunit.cache/' \
-        --exclude 'config/database.php' \
+        --exclude 'config/database.php' --exclude 'public/assets/vendor/' \
         "$SOURCE/" "$TARGET/"
 fi
 
@@ -250,6 +252,7 @@ return [
     'connect_timeout' => 10,
     'totp_key'        => '$TOTP_KEY',
     'score_sheet_dir' => '$SCORE_SHEETS',
+    'media_dir'       => '$MEDIA',
     'base_url'        => '$BASE_URL',
     'language'        => '$SITE_LANGUAGE',
 ];
@@ -266,6 +269,10 @@ config_value() {
 if [[ -z $(config_value score_sheet_dir) ]] && ! grep -q "'score_sheet_dir'" "$CONFIG"; then
     sed -i "s|^];|    'score_sheet_dir' => '$SCORE_SHEETS',\n];|" "$CONFIG"
     note "Score sheet directory $SCORE_SHEETS added to the configuration."
+fi
+if [[ -z $(config_value media_dir) ]] && ! grep -q "'media_dir'" "$CONFIG"; then
+    sed -i "s|^];|    'media_dir'       => '$MEDIA',\n];|" "$CONFIG"
+    note "Image directory $MEDIA added to the configuration."
 fi
 # Without base_url the QR codes would take the address from the request's Host header.
 if [[ -z $(config_value base_url) ]]; then
@@ -287,6 +294,7 @@ DB_NAME="$(config_value dbname)"
 DB_USER="$(config_value user)"
 DB_PASSWORD="$(config_value password)"
 SCORE_SHEETS="$(config_value score_sheet_dir)"
+MEDIA="$(config_value media_dir)"
 
 # --- Permissions: the code belongs to root, the web server may only read ---------
 
@@ -316,6 +324,12 @@ chown -R "$WEB_USER":"$WEB_USER" "$SCORE_SHEETS"
 find "$SCORE_SHEETS" -type d -exec chmod 750 {} +
 find "$SCORE_SHEETS" -type f -exec chmod 640 {} +
 note "Score sheets: $SCORE_SHEETS"
+# The same for the images of the content (R42).
+mkdir -p "$MEDIA"
+chown -R "$WEB_USER":"$WEB_USER" "$MEDIA"
+find "$MEDIA" -type d -exec chmod 750 {} +
+find "$MEDIA" -type f -exec chmod 640 {} +
+note "Images: $MEDIA"
 
 # --- First admin account ---------------------------------------------------------
 
@@ -376,11 +390,20 @@ SITE=/etc/nginx/sites-available/$INSTANCE
 # often share one address (the alley's Wi-Fi, carrier NAT), and every open
 # page reloads the sheet every 15 s. 2 requests per second with bursts of 60
 # go unnoticed there but keep scans of team codes and their load small.
+# The map decides how long browsers keep an asset: the pages name stylesheets
+# and scripts with their version (?v=<modification time>), so such a URL never
+# gets other content and may be kept for a year; assets without a version
+# (fonts referenced from the stylesheet, icons) for an hour.
 cat > "/etc/nginx/conf.d/$INSTANCE-rate-limit.conf" <<NGINX
 # Bowlingliga instance $INSTANCE (deploy/install.sh)
 limit_req_zone \$binary_remote_addr zone=${INSTANCE}_login:10m rate=10r/m;
 limit_req_zone \$binary_remote_addr zone=${INSTANCE}_entry:10m rate=120r/m;
 limit_req_status 429;
+
+map \$arg_v \$${INSTANCE}_asset_expires {
+    ""      1h;
+    default 1y;
+}
 NGINX
 
 # The site is rewritten on every run. With an existing certificate it listens
@@ -432,10 +455,16 @@ $LISTEN
     # Never deliver hidden files
     location ~ /\. { deny all; }
 
-    # Stylesheets, scripts, fonts
+    # Stylesheets, scripts, fonts. Compressed here only: Debian's default
+    # compresses nothing but HTML. Versioned URLs are cached for a year.
     location ^~ /assets/ {
         try_files \$uri =404;
-        expires 1h;
+        expires \$${INSTANCE}_asset_expires;
+        gzip on;
+        gzip_vary on;
+        gzip_comp_level 5;
+        gzip_min_length 1024;
+        gzip_types text/css application/javascript text/javascript image/svg+xml application/json;
         add_header X-Content-Type-Options "nosniff" always;
     }
 

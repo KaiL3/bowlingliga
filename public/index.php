@@ -202,6 +202,16 @@ $adminAccounts = new AdminAccountRepository($database);
 // 32 byte sequence (former key name `totp_key` still accepted).
 $totpKey = base64_decode((string) ($config['totp_key'] ?? $config['totp_schluessel'] ?? ''), true) ?: '';
 
+// Password policies (R23.15–R23.18): strength, age and history of the
+// passwords; the league name counts as known to an attacker.
+$passwordRules = new \Bowlingliga\Security\PasswordRules(
+    new \Bowlingliga\Persistence\PasswordPolicyRepository($database),
+    new \Bowlingliga\Persistence\PasswordHistoryRepository($database),
+    $adminAccounts,
+    new PasswordHasher(),
+    commonWords: [$leagueName],
+);
+
 $auth = new AuthModule(
     $adminAccounts,
     new PasswordHasher(),
@@ -213,6 +223,7 @@ $auth = new AuthModule(
         new \Bowlingliga\Persistence\TrustedDeviceRepository($database),
         new \Bowlingliga\Security\PhpDeviceCookie($_COOKIE, $_SERVER),
     ),
+    passwordRules: $passwordRules,
 );
 
 /**
@@ -549,13 +560,22 @@ $seasonAdministration   = new SeasonAdministration(
     scoreSheetFiles: $scoreSheet,
 );
 $matchdayManagement = new MatchdayManagement($matchdays, $seasons, $auth);
-$accountManagement    = new AdminAccountManagement(
-    new AccountManagement($adminAccounts, new PasswordHasher(), new TotpSecretEncryption($totpKey), issuer: $leagueName),
+$adminAccountRules  = new AccountManagement($adminAccounts, new PasswordHasher(), new TotpSecretEncryption($totpKey), issuer: $leagueName, passwordRules: $passwordRules);
+$accountPermissions = new \Bowlingliga\Security\AccountPermissions(new \Bowlingliga\Persistence\AccountPermissionRepository($database), $auth);
+$accountManagement  = new AdminAccountManagement(
+    $adminAccountRules,
     $auth,
-    new \Bowlingliga\Security\AccountPermissions(new \Bowlingliga\Persistence\AccountPermissionRepository($database), $auth),
+    $accountPermissions,
     new \Bowlingliga\Persistence\AccountLogRepository($database),
     new \Bowlingliga\Persistence\PdoTransaction($database),
     $auth,
+);
+
+// System area (R23.10): only for a system admin; password policies (R23.15).
+$systemSettingsController = new \Bowlingliga\Presentation\SystemSettingsController(
+    new \Bowlingliga\Application\PasswordPolicySettings(new \Bowlingliga\Persistence\PasswordPolicyRepository($database), $auth, $accountPermissions),
+    new \Bowlingliga\Presentation\SystemSettingsView($translator),
+    t: $translator,
 );
 
 $masterDataReader = new \Bowlingliga\Persistence\MasterData\RepositoryMasterDataReader(
@@ -635,13 +655,57 @@ $printController = new PrintController(
 // validation (task 19), HTML sanitizing (R33.11, R34.8) and write protection
 // (R5.1) live in the use cases.
 $htmlSanitizer = new HtmlSanitizer();
+// Images in a text must exist in the image store (R42.4).
+$textImages = new \Bowlingliga\Application\Cms\TextImages($htmlSanitizer, new \Bowlingliga\Persistence\ContentImageRepository($database));
 $cmsEditController = new CmsEditController(
-    new HomePagePostManagement($homePage, $validator, $htmlSanitizer, $auth),
-    new RulesManagement($rules, $validator, $htmlSanitizer, $auth),
+    new HomePagePostManagement($homePage, $validator, $htmlSanitizer, $auth, $textImages),
+    new RulesManagement($rules, $validator, $htmlSanitizer, $auth, $textImages),
     new RepositoryCmsReader($homePage, $rules),
     new CmsEditView($translator),
     t: $translator,
 );
+
+// --- Composition root: images of the content (R42) --------------------------
+// A store of their own (media_dir): the cleanup of the score sheet store
+// removes every file no score sheet references.
+$contentImages = new \Bowlingliga\Application\Media\ContentImages(
+    new \Bowlingliga\Persistence\ContentImageRepository($database),
+    \Bowlingliga\Persistence\FileSystemBlobStore::forMedia($config, dirname(__DIR__)),
+    new \Bowlingliga\Persistence\ContentTextRepository($database),
+    $auth,
+);
+$mediaController = new \Bowlingliga\Presentation\MediaController(
+    $contentImages,
+    new \Bowlingliga\Presentation\MediaView($translator),
+    t: $translator,
+);
+
+// Delivery of an image of the content (R42.4): public, the address names the
+// hash of the content, so it never changes and may be cached for good.
+$router->publicWithName('/media', '[0-9a-f]{64}\.(?:jpg|png)', static function (string $name) use ($t, $contentImages): void {
+    $file = $contentImages->file($name);
+    if ($file === null) {
+        http_response_code(404);
+        header('Content-Type: text/plain; charset=utf-8');
+        echo $t('common.page_not_found');
+
+        return;
+    }
+
+    $etag = '"' . $file['hash'] . '"';
+    header('ETag: ' . $etag);
+    header('Cache-Control: public, max-age=31536000, immutable');
+    if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
+        http_response_code(304);
+
+        return;
+    }
+    header("Content-Security-Policy: default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'");
+    header('Content-Type: ' . $file['mime_type']);
+    header('Content-Disposition: inline');
+    header('Content-Length: ' . strlen($file['content']));
+    echo $file['content'];
+});
 
 // --- Composition root: league settings (R38) --------------------------------
 $leagueSettingsController = new LeagueSettingsController(
@@ -816,7 +880,7 @@ $adminSeasonId = static function () use ($session, $allSeasons, $chosenSeasonId,
     return is_int($kept) && in_array($kept, $known, true) ? $kept : $defaultSeasonId();
 };
 
-$adminPage = static function (string $title, string $content) use ($translator, $layout, $navigation, $adminSeasonId, $defaultSeasonId, $seasonForLinks, $allSeasons, $auth, $adminView): string {
+$adminPage = static function (string $title, string $content) use ($translator, $layout, $navigation, $adminSeasonId, $defaultSeasonId, $seasonForLinks, $allSeasons, $auth, $adminView, $accountManagement): string {
     // Admin bar and season selection only with an existing login (not on the login page).
     $loggedIn = $auth->checkWriteAccess();
 
@@ -825,7 +889,7 @@ $adminPage = static function (string $title, string $content) use ($translator, 
         $content,
         $navigation->entries($seasonForLinks($adminSeasonId())),
         (string) ($_SERVER['REQUEST_URI'] ?? '/'),
-        $loggedIn ? $adminView->barEntries() : [],
+        $loggedIn ? $adminView->barEntries($accountManagement->isSystemAdmin()) : [],
         $loggedIn ? ['seasons' => $allSeasons(), 'selected' => $adminSeasonId(), 'current' => $defaultSeasonId()] : null,
     );
 };
@@ -877,6 +941,13 @@ $router->admin('/login', static function () use ($t, $translator, $adminPage, $a
 
     if ($result->status === LoginStatus::SECOND_FACTOR_REQUIRED) {
         header('Location: /admin/login/code');
+        http_response_code(303);
+
+        return;
+    }
+
+    if ($result->status === LoginStatus::PASSWORD_CHANGE_REQUIRED) {
+        header('Location: /admin/login/password');
         http_response_code(303);
 
         return;
@@ -935,11 +1006,112 @@ $router->admin('/login/code', static function () use ($t, $translator, $adminPag
         return;
     }
 
+    if ($result->status === LoginStatus::PASSWORD_CHANGE_REQUIRED) {
+        header('Location: /admin/login/password');
+        http_response_code(303);
+
+        return;
+    }
+
     http_response_code(401);
     // Wrong code: try again; locked or expired: start over.
     echo $adminPage('admin.login', $result->status === LoginStatus::INVALID_SECOND_FACTOR
         ? $adminView->renderSecondFactor($csrf->fieldHtml(), $result->message !== null ? $translator->message($result->message) : null)
         : $adminView->renderLogin($csrf->fieldHtml(), $result->message !== null ? $translator->message($result->message) : null));
+});
+
+// Last step of a login whose password has to be replaced first (R23.17):
+// only reachable while the time limit after the checked credentials runs;
+// the session starts once a new password meeting the policy is set.
+$router->admin('/login/password', static function () use ($t, $translator, $adminPage, $adminView, $csrf, $auth, $adminAccountRules): void {
+    if ($auth->checkWriteAccess()) {
+        header('Location: /admin');
+        http_response_code(302);
+
+        return;
+    }
+
+    $reason = $auth->awaitsPasswordChange();
+    if ($reason === null) {
+        header('Location: /admin/login');
+        http_response_code(302);
+
+        return;
+    }
+
+    $page = static fn (?string $error = null): string => $adminPage('password_change.title', $adminView->renderPasswordChange(
+        $csrf->fieldHtml(),
+        $reason->message(),
+        (string) $auth->passwordChangeUsername(),
+        $adminAccountRules->passwordPolicy()?->minBits,
+        $error,
+    ));
+
+    if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') {
+        echo $page();
+
+        return;
+    }
+
+    if (! $csrf->isValid($_POST['csrf_token'] ?? null)) {
+        http_response_code(400);
+        echo $page($t('common.session_expired_retry'));
+
+        return;
+    }
+
+    if (($_POST['cancel'] ?? '') === '1') {
+        $auth->cancelPasswordChange();
+        header('Location: /admin/login');
+        http_response_code(303);
+
+        return;
+    }
+
+    $fresh      = (string) ($_POST['new'] ?? '');
+    $repetition = (string) ($_POST['repeat'] ?? '');
+    try {
+        $result = $auth->completePasswordChange(static fn (int $account) => $adminAccountRules->replaceOwnPassword($account, $fresh, $repetition));
+    } catch (\Bowlingliga\Security\AccountException $e) {
+        http_response_code(422);
+        echo $page($translator->error($e));
+
+        return;
+    }
+
+    if ($result->isSuccessful()) {
+        header('Location: /admin');
+        http_response_code(303);
+
+        return;
+    }
+
+    http_response_code(401);
+    echo $adminPage('admin.login', $adminView->renderLogin($csrf->fieldHtml(), $result->message !== null ? $translator->message($result->message) : null));
+});
+
+// Strength of a new password for the display while typing (R23.16): only
+// for a login or a login that has to choose a new password; the answer is
+// the number the policy is checked against.
+$router->admin('/password-strength', static function () use ($csrf, $auth, $adminAccountRules): void {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+
+    $allowed = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST'
+        && $csrf->isValid($_POST['csrf_token'] ?? null)
+        && ($auth->checkWriteAccess() || $auth->awaitsPasswordChange() !== null);
+    if (! $allowed) {
+        http_response_code(403);
+        echo '{}';
+
+        return;
+    }
+
+    $password = mb_substr((string) ($_POST['password'] ?? ''), 0, 256);
+    $username = mb_substr((string) ($_POST['username'] ?? ''), 0, 100);
+    $username = $auth->passwordChangeUsername() ?? $username;
+
+    echo json_encode(['bits' => $adminAccountRules->passwordBits($password, $username) ?? 0], JSON_THROW_ON_ERROR);
 });
 
 // Logout (R5.5): only via POST, then back to the login form.
@@ -955,7 +1127,7 @@ $router->admin('/logout', static function () use ($auth): void {
 // Admin area overview after a successful login (R28.10).
 // Without a valid session access is denied and the user is sent to the login
 // (R28.9, R5.1).
-$router->admin('/', static function () use ($adminPage, $adminView, $auth, $csrf): void {
+$router->admin('/', static function () use ($adminPage, $adminView, $auth, $csrf, $accountManagement): void {
     if (! $auth->checkWriteAccess()) {
         // R28.9: deny access and ask the user to log in.
         http_response_code(401);
@@ -967,7 +1139,7 @@ $router->admin('/', static function () use ($adminPage, $adminView, $auth, $csrf
         return;
     }
 
-    echo $adminPage('layout.admin_area', $adminView->renderOverview());
+    echo $adminPage('layout.admin_area', $adminView->renderOverview($accountManagement->isSystemAdmin()));
 });
 
 // --- Stammdatenverwaltung (Task 35.1) ------------------------------------
@@ -1491,6 +1663,152 @@ $router->admin('/rules/save', static function () use (
             $result->successful ? null : $result->message,
         )
     );
+});
+
+// Images of the content (R42): upload (form and editor), overview, removal.
+$router->admin('/media', static function () use ($ensureAdminAccess, $adminPage, $mediaController, $csrf): void {
+    if (! $ensureAdminAccess()) {
+        return;
+    }
+
+    echo $adminPage('admin.area.media.title', $mediaController->page($csrf->fieldHtml()));
+});
+
+// The editor asks for JSON ({"location": …} or {"error": …}), the form of
+// the area gets the page with the message.
+$router->admin('/media/upload', static function () use ($t, $isPost, $csrfExpired, $auth, $adminPage, $mediaController, $csrf): void {
+    $json = str_contains((string) ($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json');
+    $answer = static function (int $status, array $result) use ($json, $adminPage, $mediaController, $csrf): void {
+        http_response_code($status);
+        if ($json) {
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode($result['ok'] ? ['location' => $result['location']] : ['error' => $result['message']], JSON_THROW_ON_ERROR);
+
+            return;
+        }
+        echo $adminPage('admin.area.media.title', $mediaController->page(
+            $csrf->fieldHtml(),
+            $result['ok'] ? $result['message'] : null,
+            $result['ok'] ? null : $result['message'],
+        ));
+    };
+
+    if (! $auth->checkWriteAccess()) {
+        $answer(401, ['ok' => false, 'location' => null, 'message' => $t('admin.login_note')]);
+
+        return;
+    }
+    if (! $isPost()) {
+        header('Location: /admin/media');
+        http_response_code(302);
+
+        return;
+    }
+    // Larger than post_max_size: PHP drops the whole request body.
+    if ($_POST === [] && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+        $answer(413, ['ok' => false, 'location' => null, 'message' => $t('upload.post_too_large')]);
+
+        return;
+    }
+    if (! $csrf->isValid($_POST['csrf_token'] ?? null)) {
+        $answer(400, ['ok' => false, 'location' => null, 'message' => $csrfExpired]);
+
+        return;
+    }
+
+    $result = $mediaController->upload(is_array($_FILES['file'] ?? null) ? $_FILES['file'] : []);
+    $answer($result['ok'] ? 200 : 422, $result);
+});
+
+$router->admin('/media/remove', static function () use ($isPost, $csrfExpired, $ensureAdminAccess, $adminPage, $mediaController, $csrf): void {
+    if (! $ensureAdminAccess()) {
+        return;
+    }
+    if (! $isPost()) {
+        header('Location: /admin/media');
+        http_response_code(302);
+
+        return;
+    }
+    if (! $csrf->isValid($_POST['csrf_token'] ?? null)) {
+        http_response_code(400);
+        echo $adminPage('admin.area.media.title', $mediaController->page($csrf->fieldHtml(), null, $csrfExpired));
+
+        return;
+    }
+
+    $result = $mediaController->remove($_POST);
+    if (! $result->successful) {
+        http_response_code(422);
+    }
+    echo $adminPage('admin.area.media.title', $mediaController->page(
+        $csrf->fieldHtml(),
+        $result->successful ? $result->message : null,
+        $result->successful ? null : $result->message,
+    ));
+});
+
+// The images for the selection in the editor's image dialog.
+$router->admin('/media/list', static function () use ($auth, $mediaController): void {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    if (! $auth->checkWriteAccess()) {
+        http_response_code(401);
+        echo '[]';
+
+        return;
+    }
+
+    echo json_encode($mediaController->editorList(), JSON_THROW_ON_ERROR);
+});
+
+// System area (R23.10): password policies (R23.15); only a system admin sees
+// and changes them, the use case checks the permission.
+$router->admin('/system', static function () use ($ensureAdminAccess, $adminPage, $systemSettingsController, $csrf): void {
+    if (! $ensureAdminAccess()) {
+        return;
+    }
+
+    $saved = isset($_GET['saved']) && is_string($_GET['saved']) ? $_GET['saved'] : null;
+    echo $adminPage('admin.area.system.title', $systemSettingsController->page($csrf->fieldHtml(), $saved));
+});
+
+$router->admin('/system/password-policy', static function () use (
+    $isPost,
+    $csrfExpired,
+    $ensureAdminAccess,
+    $adminPage,
+    $systemSettingsController,
+    $csrf
+): void {
+    if (! $ensureAdminAccess()) {
+        return;
+    }
+
+    if (! $isPost()) {
+        header('Location: /admin/system');
+        http_response_code(302);
+
+        return;
+    }
+
+    if (! $csrf->isValid($_POST['csrf_token'] ?? null)) {
+        http_response_code(400);
+        echo $adminPage('admin.area.system.title', $systemSettingsController->page($csrf->fieldHtml(), null, $_POST, $csrfExpired));
+
+        return;
+    }
+
+    $result = $systemSettingsController->savePolicy($_POST);
+    if ($result->successful && $result->redirect !== null) {
+        header('Location: ' . $result->redirect);
+        http_response_code(303);
+
+        return;
+    }
+
+    http_response_code(422);
+    echo $adminPage('admin.area.system.title', $systemSettingsController->page($csrf->fieldHtml(), null, $_POST, $result->message));
 });
 
 // League settings (R38): the form, saving redirects back to it so that the
@@ -2138,10 +2456,7 @@ $router->admin('/results/upload', static function () use (
 // --- Routing -------------------------------------------------------------
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 
-$handler = $router->resolve($path);
-if ($handler === null) {
-    $handler = $router->resolveWithId($path);
-}
+$handler = $router->resolve($path) ?? $router->resolveWithId($path) ?? $router->resolveWithName($path);
 
 if ($handler === null) {
     http_response_code(404);

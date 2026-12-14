@@ -16,7 +16,7 @@ A rule without a number in brackets belongs to the section as a whole.
 
 | Area | Sections |
 |---|---|
-| Public pages | [R1](#r1--results-of-a-fixture) · [R2](#r2--average-list-of-a-team) · [R14](#r14--season-selection-and-matchday-list) · [R15](#r15--matchday-detail-view) · [R16](#r16--league-table-and-day-table) · [R28](#r28--navigation-and-season-choice) · [R33](#r33--home-page-posts) · [R34](#r34--rules-page) · [R36](#r36--mobile-use) · [R39](#r39--player-page) · [R40](#r40--public-player-data) · [R41](#r41--team-page) |
+| Public pages | [R1](#r1--results-of-a-fixture) · [R2](#r2--average-list-of-a-team) · [R14](#r14--season-selection-and-matchday-list) · [R15](#r15--matchday-detail-view) · [R16](#r16--league-table-and-day-table) · [R28](#r28--navigation-and-season-choice) · [R33](#r33--home-page-posts) · [R34](#r34--rules-page) · [R42](#r42--images-in-the-texts) · [R36](#r36--mobile-use) · [R39](#r39--player-page) · [R40](#r40--public-player-data) · [R41](#r41--team-page) |
 | League data | [R6](#r6--players) · [R7](#r7--teams) · [R8](#r8--seasons-matchdays-and-season-configuration) · [R25](#r25--data-minimisation) · [R29](#r29--previous-season-records) · [R38](#r38--league-name) · [R40](#r40--public-player-data) |
 | Season planning | [R9](#r9--season-planning) · [R18](#r18--lane-assignment) · [R31](#r31--positionday) · [R32](#r32--lot-draw) |
 | Scoring | [R11](#r11--player-average) · [R12](#r12--handicap) · [R13](#r13--honours) · [R17](#r17--points) · [R20](#r20--ghost-team) · [R21](#r21--roster-and-lineup) · [R24](#r24--played-matchday) · [R27](#r27--blind-players) |
@@ -513,27 +513,64 @@ A rule without a number in brackets belongs to the section as a whole.
 - **Permissions:** an account holds permissions; the permissions themselves
   are fixed in the code (`Security\Permission`), the table
   `account_permission` records who holds which. So far there is one:
-  "Adminkonten verwalten" – create and remove admin accounts, grant and
-  revoke permissions, change another account's password or two-factor
-  login. Without it the tab of the admin accounts is not shown and those
-  actions are refused; "Mein Konto" stays allowed for everybody. A change
-  applies to the next request without logging anybody out (R23.10).
-- At least one account always keeps "Adminkonten verwalten": it can neither
-  be revoked from nor removed with the last such account (R23.11). The
-  command line (`bin/create-admin.php`) creates an account with every
+  **"Systemadmin"** – create and remove admin accounts, grant and revoke
+  permissions, change another account's password or two-factor login, and
+  the system area with the password policies (R23.15). Every admin without
+  it is a **league admin**. Without it the tab of the admin accounts and
+  the system area are not shown and those actions are refused; "Mein
+  Konto" stays allowed for everybody. A change applies to the next request
+  without logging anybody out (R23.10). The permission was introduced as
+  "Adminkonten verwalten" and renamed with the system area; whoever held it
+  is system admin.
+- At least one account always stays system admin: the permission can
+  neither be revoked from nor removed with the last such account (R23.11).
+  The command line (`bin/create-admin.php`) creates an account with every
   permission, as the way back in.
 - Nobody grants or revokes a permission they do not hold themselves
   (R23.12).
-- A new account gets every permission except "Adminkonten verwalten"
-  (R23.13). A new permission comes with a migration that grants it to all
-  existing accounts, so nobody silently loses anything; the existing
-  accounts got "Adminkonten verwalten" with the introduction.
+- A new account gets every permission except "Systemadmin" (R23.13). A new
+  permission comes with a migration that grants it to all existing
+  accounts, so nobody silently loses anything; the existing accounts got
+  "Adminkonten verwalten" with the introduction.
 - Creating and removing accounts and every granted or revoked permission
   is logged with time, acting account and target (by name, so an entry
   stays readable after the account is gone) and shown under the accounts
   (R23.14).
+- **Password policies:** one per kind of account – admins and players
+  (players' accounts follow with the self-registration). A policy has a
+  minimum strength in bits (0–200), a maximum age in days (-1 = unlimited,
+  otherwise 1–3650) and the number of earlier passwords that may not be
+  used again (0–24). Only a system admin changes them, in the system area.
+  Defaults of a new installation: admins 70 bits, players 50 bits, no
+  maximum age, the last 5 passwords blocked (R23.15).
+- **Strength** is estimated in bits like the quality estimation of KeePass:
+  the pattern search of zxcvbn rates dictionary words and names, the
+  username and the league name, keyboard rows, sequences, repetitions,
+  dates and l33t spellings with few guesses; random parts count with the
+  size of their character set (26 lower case, 26 upper case, 10 digits, 33
+  ASCII symbols, 100 for anything else). The bits are log2 of the
+  estimated guesses, rounded down. Every new password – own change, new
+  account, forced change, command line – needs the minimum strength of its
+  policy and at least 8 characters. While typing, a bar up to 128 bits
+  shows the strength the server will check, red below the minimum (R23.16).
+- **Forced change at the login:** the login is decided after password and
+  code; it does not start the session but asks for a new password first if
+  the password was set by somebody else (a new account created in the
+  admin area, a password set for another account), is older than the
+  maximum age, or is weaker than the current minimum – checked with the
+  plaintext just entered, so a raised minimum applies at each account's
+  next login. The page is reachable for 15 minutes; until a valid new
+  password is saved nothing in the admin area is accessible. Every
+  password change records its strength and time; the existing passwords
+  counted as set when the policies were introduced. An account created on
+  the command line counts as set by its owner (R23.17).
+- **History:** a new password may be neither the current one nor one of
+  the last passwords of the account as many as its policy blocks; only the
+  hashes of the last 24 are kept (R23.18).
 - Implementation: `Security/AuthModule`, `AdminAccountManagement`,
-  `Security/AccountPermissions`, `/admin/account`.
+  `Security/AccountPermissions`, `Security/PasswordRules`,
+  `Security/PasswordStrength`, `/admin/account`, `/admin/system`,
+  `/admin/login/password`.
 
 ## R24 – Played matchday
 
@@ -728,7 +765,9 @@ A rule without a number in brackets belongs to the section as a whole.
   next to the season selection, or only the selection if there are none
   (R33.7–R33.9). Writing requires login (R33.10).
 - The text is cleaned of executable code when saved (HTML Purifier
-  whitelist) (R33.11).
+  whitelist) (R33.11). It is written in a rich text editor whose toolbar
+  offers exactly the markup the whitelist keeps (headings 2–4, bold,
+  italic, underline, lists, quote, links).
 
 ## R34 – Rules page
 
@@ -950,3 +989,40 @@ A rule without a number in brackets belongs to the section as a whole.
   `TableAggregator::tableFrom()` per matchday), `TeamProfileRepository`,
   `TableRawDataRepository` (blind games and matchday per fixture),
   `Presentation/TeamProfileView` with `SvgLineChart`.
+
+## R42 – Images in the texts
+
+- Admins put images into the texts of the website (home page posts, rules,
+  later privacy policy and legal notice): uploaded in the editor (chosen,
+  dropped or pasted) or in the admin area "Bilder", and chosen again from
+  there. Every admin may, writing needs a login (R42.1).
+- Accepted are JPEG, PNG and WebP up to 10 MB and 50 megapixels; the type is
+  taken from the content, SVG and everything else is refused. The image is
+  turned upright, scaled down to at most 2000 px on the longer edge and
+  encoded anew, which removes location and camera data; PNG stays PNG with
+  its transparency, JPEG and WebP become JPEG. The original is not kept.
+  The same image twice stays one image (R42.2).
+- The area "Bilder" lists every image with size, date and the texts that use
+  it, read from the texts each time. An image is removed only while no text
+  uses it; otherwise the area names those texts (R42.3).
+- Images are only taken from the website's own store
+  (`/media/<hash>.jpg|png` of an image that exists there). In the editor
+  the source of an image cannot be typed: the upload or the image list fill
+  it. A text with an image from elsewhere (another server, a `data:`
+  address, a source changed by hand, an unknown image) is not saved; the
+  message names the address and the input stays. The address never
+  changes, so browsers keep an image for a year (R42.4).
+- Placement chosen in the editor: in the text, left or right with the text
+  beside, centred or full width; size and caption are free. Next to the
+  text only from tablet width on; on a phone such an image takes the full
+  width (R42.5).
+- Every image needs a description (alternative text); a text with an image
+  without one is not saved (R42.6).
+- On the public pages a click on an image (or Enter) shows it large in the
+  same overlay as the score sheets (R42.7).
+- The images travel with a data transfer like the score sheets; resetting
+  the database deletes them (R42.8).
+- Implementation: `Domain/Media/ContentImage`, `Application/Media/ContentImages`,
+  `ContentImageRepository`, `ContentTextRepository`, a `FileSystemBlobStore`
+  of its own (`media_dir`), `HtmlSanitizer` with `LocalImageUriFilter`,
+  `MediaController`/`MediaView`, `/media/{hash}.{ext}`, `/admin/media`.

@@ -74,6 +74,28 @@ $router->admin('/area/action', static function () use (...): void {
 - Views return HTML strings. Every output of data is escaped with
   `htmlspecialchars`. Only CMS HTML is output raw, because it passes through
   the `HtmlSanitizer` (HTML Purifier, whitelist) when it is saved.
+- CMS texts are written in TinyMCE ([RichTextEditor](../src/Presentation/RichTextEditor.php),
+  [rich-text.js](../public/assets/js/rich-text.js)): Composer package,
+  published to `public/assets/vendor/tinymce/` by `bin/publish-tinymce.php`
+  after `composer install`, file URLs carry the package version
+  (GPL-2.0-or-later via `license_key: 'gpl'`,
+  no connection to Tiny's servers, branding and upgrade prompts off), loaded
+  only on the editing pages. The text area hands the editor
+  `HtmlSanitizer::ALLOWED_ELEMENTS` as `valid_elements`, so the toolbar and
+  pasting produce only what the server keeps; the server still filters on
+  saving. Without JavaScript the text area takes HTML as before. The editor
+  runs under the normal CSP (no `eval`, inline styles are allowed anyway).
+- Images of the texts (R42): uploaded in the editor (`images_upload_handler`
+  → `/admin/media/upload`) or in the area "Bilder", prepared by
+  `Domain/Media/ContentImage` (shares EXIF orientation and memory with the
+  score sheet photos via `Domain/Image/PhotoTools`) and stored in a
+  `FileSystemBlobStore` of their own (`media_dir`): the cleanup of the score
+  sheet store would delete them otherwise. `HtmlSanitizer` allows `img`,
+  `figure`, `figcaption` (added to HTML Purifier's HTML 4 definition), the
+  placement classes `IMAGE_CLASSES` and through `LocalImageUriFilter` only
+  image addresses `/media/<hash>.jpg|png`. Which text uses an image is read
+  from the texts (`ContentTextRepository`), not stored. The public route is
+  a name route of the router (`publicWithName`).
 - Use cases check `WriteAccess` once more themselves (defence in depth).
 
 ## Security
@@ -106,11 +128,29 @@ $router->admin('/area/action', static function () use (...): void {
   `account_permission` says who holds which (port `PermissionStore`). The
   use case `AdminAccountManagement` checks them besides the write access;
   the view only hides what the account may not use. Rules: at least one
-  holder of `accounts.manage`, nobody changes a permission they do not hold,
-  new accounts get `Permission::forNewAccount()`. Every change goes to
+  holder of `system.admin` (the system admin; every other admin is a
+  league admin), nobody changes a permission they do not hold, new
+  accounts get `Permission::forNewAccount()`. Every change goes to
   `account_log` (port `AccountLogStore`). To add a permission: a new enum
   case, its label `permission.<key>` in the catalogs, a migration granting
   it to all existing accounts, and the checks in the use cases of its area.
+- **Password policies** ([PasswordRules](../src/Security/PasswordRules.php),
+  R23.15–R23.18): one `PasswordPolicy` per `AccountKind` (port
+  `PasswordPolicyStore`, table `password_policy`), changed by a system admin
+  in `/admin/system` (`PasswordPolicySettings`). `PasswordStrength` rates a
+  password in bits with zxcvbn (`bjeavons/zxcvbn-php`) whose scorer is
+  replaced by `Strength\CharacterSetScorer`: random parts count with their
+  character set as in KeePass, inside the search for the cheapest match
+  sequence. `PasswordRules` checks every new password (length, strength,
+  current password and history via `PasswordHistoryStore`), records the
+  change on the account (`password_changed_at`, `password_bits`,
+  `must_change_password`) and decides at the login whether the password has
+  to be replaced. `AuthModule` then does not start the session but keeps
+  the account waiting for 15 minutes (`awaitsPasswordChange()`,
+  `completePasswordChange()`), like the second factor. The strength display
+  (`PasswordStrengthMeter`, `password-strength.js`) asks
+  `/admin/password-strength` while typing, so it shows the number the
+  server enforces; there is no second estimator in JavaScript.
 - **Session cookie:** HttpOnly, SameSite=Strict, Secure with HTTPS.
 - **HSTS** ([TransportSecurity](../src/Security/TransportSecurity.php)): over
   HTTPS every response carries `Strict-Transport-Security` (without
