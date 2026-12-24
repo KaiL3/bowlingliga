@@ -532,8 +532,8 @@ A rule without a number in brackets belongs to the section as a whole.
   permission comes with a migration that grants it to all existing
   accounts, so nobody silently loses anything; the existing accounts got
   "Adminkonten verwalten" with the introduction.
-- Creating and removing accounts and every granted or revoked permission
-  is logged with time, acting account and target (by name, so an entry
+- Creating and removing accounts, every granted or revoked permission and
+  every reset password is logged with time, acting account and target (by name, so an entry
   stays readable after the account is gone) and shown under the accounts
   (R23.14).
 - **Password policies:** one per kind of account – admins and players
@@ -567,6 +567,12 @@ A rule without a number in brackets belongs to the section as a whole.
 - **History:** a new password may be neither the current one nor one of
   the last passwords of the account as many as its policy blocks; only the
   hashes of the last 24 are kept (R23.18).
+- **Reset of a forgotten password:** a system admin sets a preliminary
+  password for another account under the admin accounts. It has to meet the
+  policy and the history, ends all sessions of the account, is logged and
+  has to be replaced at the next login (R23.17). The two-factor login stays
+  as it is. The own password cannot be reset, only changed with the current
+  one (R23.19).
 - Implementation: `Security/AuthModule`, `AdminAccountManagement`,
   `Security/AccountPermissions`, `Security/PasswordRules`,
   `Security/PasswordStrength`, `/admin/account`, `/admin/system`,

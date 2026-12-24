@@ -68,6 +68,7 @@ final class MasterDataController
         'account-create'     => 'accounts',
         'account-remove'   => 'accounts',
         'account-permissions' => 'accounts',
+        'account-password' => 'accounts',
     ];
 
     /**
@@ -148,6 +149,7 @@ final class MasterDataController
                 'account-create'    => $this->accountCreate($input),
                 'account-remove'  => $this->accountRemove($input),
                 'account-permissions' => $this->accountPermissions($input),
+                'account-password' => $this->accountPassword($input),
                 'roster-assign'   => $this->rosterAssign($input),
                 'roster-remove'  => $this->rosterRemove($input),
                 default            => ActionResult::error($this->t->t('common.unknown_action')),
@@ -287,6 +289,20 @@ final class MasterDataController
             $changed > 0 ? 'master_data.permissions_saved' : 'master_data.permissions_unchanged',
             ['name' => $name],
         ));
+    }
+
+    /**
+     * Sets a preliminary password for another account (R23.19).
+     *
+     * @param array<string, mixed> $input `account_id`, `password`
+     */
+    private function accountPassword(array $input): ActionResult
+    {
+        $id       = $this->integer($input, 'account_id');
+        $password = $input['password'] ?? '';
+        $this->accountManagement->resetPassword($id, is_string($password) ? $password : '');
+
+        return ActionResult::success($this->t->t('master_data.password_reset_done', ['name' => $this->accountManagement->username($id)]));
     }
 
     /**

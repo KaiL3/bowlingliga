@@ -192,20 +192,29 @@ final class AdminAccountManagement
     }
 
     /**
-     * Changes the password of an admin account (R23.3).
+     * Sets a preliminary password for another account whose owner forgot it
+     * (R23.19). All sessions of the account end, its two-factor login stays.
+     * The own password is only changed with the current one, see
+     * {@see changeOwnPassword()}.
      *
      * @throws AccessDeniedException if there is no write access (R5.1).
+     * @throws PermissionDeniedException if the own account is no system admin.
      * @throws \Bowlingliga\Security\AccountException if the account does not
-     *         exist.
+     *         exist or is the own one, or the password does not meet the policy.
      */
-    public function changePassword(int $id, string $newPlaintextPassword): void
+    public function resetPassword(int $id, string $newPlaintextPassword): void
     {
         $this->ensureWriteAccess();
-        $this->ensureOwnOrManaging($id);
+        $this->permissions->require(Permission::SystemAdmin);
+        if ($id === $this->permissions->currentAccount()) {
+            throw AccountException::ownPasswordReset();
+        }
 
-        // Set for somebody else: the owner replaces it at the next login (R23.17).
-        $this->accountManagement->changePassword($id, $newPlaintextPassword, $id !== $this->permissions->currentAccount());
-        $this->sessions?->renewSession($id);
+        $this->transaction->perform(function () use ($id, $newPlaintextPassword): void {
+            // Set by somebody else: the owner replaces it at the next login (R23.17).
+            $this->accountManagement->changePassword($id, $newPlaintextPassword, mustChange: true);
+            $this->record($this->accountManagement->username($id), AccountLogStore::PASSWORD_RESET);
+        });
     }
 
     /**

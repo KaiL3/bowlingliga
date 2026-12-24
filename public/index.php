@@ -1343,7 +1343,7 @@ $masterDataActions = [
     'season-create', 'season-remove',
     'team-create', 'team-remove',
     'matchday-create',
-    'account-create', 'account-remove', 'account-permissions',
+    'account-create', 'account-remove', 'account-permissions', 'account-password',
     'roster-assign', 'roster-remove',
 ];
 

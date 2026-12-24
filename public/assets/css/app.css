@@ -2130,6 +2130,13 @@ button:hover,
     margin: 0;
 }
 
+/* Collapsed form of a row: full width, so opening it does not move the actions */
+.data-list__below {
+    flex: 1 1 100%;
+    min-width: 0;
+    font-size: 0.875rem;
+}
+
 /* Permissions of an admin account: checkboxes and a save button in its row */
 .permission-form {
     display: flex;
