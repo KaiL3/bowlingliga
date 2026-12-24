@@ -356,6 +356,51 @@ final class AdminAreaIntegrationTest extends TestCase
         self::assertSame(70, $this->numeral("SELECT min_bits FROM password_policy WHERE account_kind = 'admin'"));
         self::assertSame(200, $this->get('/admin/account')[0], '"Mein Konto" stays allowed.');
     }
+
+    /**
+     * R23.19: a system admin resets the forgotten password of another
+     * account; its sessions end and it needs an own password at the login.
+     */
+    public function testASystemAdminResetsAForgottenPassword(): void
+    {
+        $this->pdo->exec("INSERT INTO account_permission (account_id, permission) SELECT id, 'system.admin' FROM admin_account");
+        $own = $this->numeral('SELECT id FROM admin_account');
+        $this->logIn();
+        [, $form] = $this->get('/admin/master-data?tab=accounts');
+        self::assertStringNotContainsString('action="/admin/master-data/account-password"', $form, 'No reset of the own password.');
+        $token = $this->csrfToken($form);
+        [$status, $html] = $this->post('/admin/master-data/account-create', ['csrf_token' => $token, 'username' => 'helfer', 'password' => 'Vorlaeufig#Bahn-7-Kegel']);
+        self::assertSame(200, $status, $this->message($html));
+        $id = $this->numeral("SELECT id FROM admin_account WHERE username = 'helfer'");
+        // As after a completed first login.
+        $this->pdo->exec("UPDATE admin_account SET must_change_password = 0 WHERE id = $id");
+        $version = $this->numeral("SELECT session_version FROM admin_account WHERE id = $id");
+        $hash    = $this->text("SELECT password_hash FROM admin_account WHERE id = $id");
+
+        // Refused: invalid token, weak password, own account.
+        self::assertSame(400, $this->post('/admin/master-data/account-password', ['csrf_token' => 'falsch', 'account_id' => (string) $id, 'password' => 'Neue#Kugel-rollt-23'])[0]);
+        [, $html] = $this->post('/admin/master-data/account-password', ['csrf_token' => $token, 'account_id' => (string) $id, 'password' => 'helfer-passwort']);
+        self::assertStringContainsString('Das Passwort ist zu schwach:', $html);
+        [, $html] = $this->post('/admin/master-data/account-password', ['csrf_token' => $token, 'account_id' => (string) $id, 'password' => '']);
+        self::assertStringContainsString('muss mindestens 8 Zeichen lang sein', $html);
+        [, $html] = $this->post('/admin/master-data/account-password', ['csrf_token' => $token, 'account_id' => (string) $own, 'password' => 'Neue#Kugel-rollt-23']);
+        self::assertStringContainsString('Das eigene Passwort lässt sich nicht zurücksetzen.', $html);
+        self::assertSame($hash, $this->text("SELECT password_hash FROM admin_account WHERE id = $id"));
+        self::assertSame(0, $this->numeral("SELECT COUNT(*) FROM account_log WHERE action = 'password_reset'"));
+
+        [$status, $html] = $this->post('/admin/master-data/account-password', ['csrf_token' => $token, 'account_id' => (string) $id, 'password' => 'Neue#Kugel-rollt-23']);
+        self::assertSame(200, $status);
+        self::assertStringContainsString('Das Passwort von helfer ist zurückgesetzt.', $html);
+        self::assertStringContainsString('testadmin hat das Passwort von helfer zurückgesetzt.', $html);
+        self::assertSame($version + 1, $this->numeral("SELECT session_version FROM admin_account WHERE id = $id"), 'All sessions end.');
+
+        $this->post('/admin/logout', []);
+        [, $login] = $this->get('/admin/login');
+        [$status, , $header] = $this->post('/admin/login', ['csrf_token' => $this->csrfToken($login), 'username' => 'helfer', 'password' => 'Neue#Kugel-rollt-23']);
+        self::assertSame(303, $status);
+        self::assertStringContainsString('Location: /admin/login/password', $header, 'An own password first (R23.17).');
+    }
+
     /**
      * R42: an image uploaded in the area and by the editor, delivered for
      * good under its hash, used in the rules with the overlay, not removable

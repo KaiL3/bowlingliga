@@ -349,11 +349,13 @@ final class MasterDataView
         foreach ($accounts as $account) {
             $id   = (int) $account['id'];
             $name = (string) $account['username'];
-            $own  = ($admin['self'] ?? null) === $id ? ' <span class="badge">' . $this->text('master_data.own_account') . '</span>' : '';
+            $self = ($admin['self'] ?? null) === $id;
+            $own  = $self ? ' <span class="badge">' . $this->text('master_data.own_account') . '</span>' : '';
             $rows .= $this->row(
                 $this->escape($name) . $own . $this->passwordState($account),
                 $this->permissionForm($csrfField, $id, $name, $admin['permissions'][$id] ?? []),
                 $this->deleteButton($csrfField, 'account-remove', 'account_id', $id, $name),
+                $self ? '' : $this->passwordResetForm($csrfField, $id, $name, isset($admin['min_bits']) ? (int) $admin['min_bits'] : null),
             );
         }
 
@@ -436,6 +438,34 @@ final class MasterDataView
     }
 
     /**
+     * Collapsed form that sets a preliminary password for another account
+     * (R23.19).
+     */
+    private function passwordResetForm(string $csrfField, int $id, string $name, ?int $minBits): string
+    {
+        $meter = PasswordStrengthMeter::html($this->t, 'reset-password-' . $id, $minBits, 'reset-username-' . $id);
+
+        return <<<HTML
+            <details class="collapsible">
+                <summary class="collapsible__header" aria-label="{$this->text('master_data.reset_password_of', ['name' => $name])}">{$this->text('master_data.reset_password')}</summary>
+                <form class="form" method="post" action="/admin/master-data/account-password">
+                    {$csrfField}
+                    <input type="hidden" name="account_id" value="{$id}">
+                    <input type="hidden" id="reset-username-{$id}" value="{$this->escape($name)}">
+                    <div class="form__field">
+                        <label for="reset-password-{$id}">{$this->text('master_data.preliminary_password')}</label>
+                        <input type="password" id="reset-password-{$id}" name="password" autocomplete="new-password" minlength="8" required>
+                        <small>{$this->text('account.min_length', ['min' => 8])}</small>
+                        {$meter}
+                    </div>
+                    <div class="form__field"><small>{$this->text('master_data.reset_password_text')}</small></div>
+                    <button type="submit" class="button">{$this->text('master_data.reset_password')}</button>
+                </form>
+            </details>
+            HTML;
+    }
+
+    /**
      * The latest changes to accounts and permissions (R23.14).
      *
      * @param list<array{created_at: string, actor_name: string|null, target_name: string, action: string, permission: string|null}> $entries
@@ -445,7 +475,7 @@ final class MasterDataView
         $rows = '';
         foreach ($entries as $entry) {
             $permission = Permission::tryFrom((string) $entry['permission']);
-            $action     = in_array($entry['action'], [AccountLogStore::CREATED, AccountLogStore::REMOVED, AccountLogStore::GRANTED, AccountLogStore::REVOKED], true)
+            $action     = in_array($entry['action'], [AccountLogStore::CREATED, AccountLogStore::REMOVED, AccountLogStore::GRANTED, AccountLogStore::REVOKED, AccountLogStore::PASSWORD_RESET], true)
                 ? $entry['action'] : AccountLogStore::CREATED;
             $text = $this->text('account_log.' . $action, [
                 'actor'      => $entry['actor_name'] ?? $this->plain('account_log.command_line'),
@@ -460,14 +490,16 @@ final class MasterDataView
 
     /**
      * Row of a data list; main and secondary detail are already escaped.
+     * $below takes the full width under the row, apart from its actions.
      */
-    private function row(string $main, string $beside, string $actions): string
+    private function row(string $main, string $beside, string $actions, string $below = ''): string
     {
         return sprintf(
-            '<li class="data-list__row"><span class="data-list__main">%s%s</span>%s</li>',
+            '<li class="data-list__row"><span class="data-list__main">%s%s</span>%s%s</li>',
             $main,
             $beside !== '' ? '<span class="data-list__aside">' . $beside . '</span>' : '',
             $actions !== '' ? '<span class="data-list__actions">' . $actions . '</span>' : '',
+            $below !== '' ? '<div class="data-list__below">' . $below . '</div>' : '',
         );
     }
 

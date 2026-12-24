@@ -156,6 +156,28 @@ final class MasterDataControllerTest extends TestCase
         self::assertStringContainsString('chef hat das Konto helfer angelegt.', $html);
     }
 
+    public function testThePasswordOfAnotherAccountIsReset(): void
+    {
+        $this->controller->process('account-create', ['username' => 'helfer', 'password' => 'geheim123']);
+        $helper = $this->accountsRepo->findByUsername('helfer')['id'] ?? 0;
+
+        $html = $this->controller->overview('<input name="csrf_token">', null, null, null, 'accounts');
+        self::assertSame(1, substr_count($html, 'action="/admin/master-data/account-password"'), 'Not for the own account (R23.19).');
+        self::assertStringContainsString('aria-label="Passwort von helfer zurücksetzen"', $html);
+        self::assertStringContainsString('data-strength-for="reset-password-' . $helper . '"', $html);
+
+        $result = $this->controller->process('account-password', ['account_id' => (string) $helper, 'password' => 'vorlaeufig-9']);
+        self::assertTrue($result->successful, $result->message);
+        self::assertSame('Das Passwort von helfer ist zurückgesetzt.', $result->message);
+        self::assertStringContainsString(
+            'chef hat das Passwort von helfer zurückgesetzt.',
+            $this->controller->overview('<input name="csrf_token">', null, null, null, 'accounts'),
+        );
+
+        self::assertFalse($this->controller->process('account-password', ['account_id' => (string) $this->chief, 'password' => 'vorlaeufig-9'])->successful);
+        self::assertSame('accounts', MasterDataController::tabForAction('account-password'));
+    }
+
     public function testWithoutThePermissionTheAccountsTabIsGone(): void
     {
         $this->permissions->replace($this->chief, []);
@@ -553,6 +575,14 @@ final class InMemoryAccountsRepo extends AdminAccountRepository
         ];
 
         return $id;
+    }
+
+    public function updatePasswordHash(int $id, string $passwordHash): void
+    {
+        if (isset($this->accounts[$id])) {
+            $this->accounts[$id]['password_hash'] = $passwordHash;
+            $this->accounts[$id]['session_version']++;
+        }
     }
 
     public function delete(int $id): void

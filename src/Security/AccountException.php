@@ -102,6 +102,14 @@ final class AccountException extends RuntimeException implements Translatable
     }
 
     /**
+     * The own password is changed with the current one, not reset (R23.19).
+     */
+    public static function ownPasswordReset(): self
+    {
+        return new self('error.account.own_password_reset');
+    }
+
+    /**
      * New password and repetition do not match.
      */
     public static function passwordsMismatch(): self

@@ -26,7 +26,7 @@ use PHPUnit\Framework\TestCase;
  * Unit test for the wired admin account management of the admin area (task
  * 21.4).
  *
- * Validates: R23.1, R23.2, R23.4, R23.5, R23.6, R23.10, R23.11, R23.13, R23.14, R5.1
+ * Validates: R23.1, R23.2, R23.4, R23.5, R23.6, R23.10, R23.11, R23.13, R23.14, R23.19, R5.1
  *
  * Checks that the existing {@see AccountManagement} is only executed via the
  * {@see AdminAccountManagement} use case with existing write access (R5.1) and
@@ -168,7 +168,7 @@ final class AdminAccountManagementTest extends TestCase
             'create'      => fn () => $this->management->createAccount('neu', 'passwort-123'),
             'remove'      => fn () => $this->management->removeAccount($this->chief),
             'permissions' => fn () => $this->management->changePermissions($other, ['system.admin']),
-            'password'    => fn () => $this->management->changePassword($this->chief, 'neues-passwort'),
+            'password'    => fn () => $this->management->resetPassword($this->chief, 'neues-passwort'),
             'totp'        => fn () => $this->management->setUpTotp($this->chief, 'chef'),
             'log'         => fn () => $this->management->recentChanges(),
         ];
@@ -189,6 +189,48 @@ final class AdminAccountManagementTest extends TestCase
         // The own account stays the own business.
         $this->management->changeOwnPassword($other, 'passwort-123', 'neues-passwort', 'neues-passwort');
         $this->management->endOtherSessions($other);
+    }
+
+    // --- R23.19: reset of a forgotten password ---
+
+    public function testAPasswordOfAnotherAccountIsResetAndLogged(): void
+    {
+        $id     = $this->management->createAccount('admin', 'passwort-123');
+        $setup  = $this->management->setUpTotp($id, 'admin');
+        $hasher = new PasswordHasher();
+
+        $this->management->resetPassword($id, 'vorlaeufig-9');
+
+        $account = $this->accounts->find($id);
+        self::assertTrue($hasher->check('vorlaeufig-9', (string) $account['password_hash']));
+        self::assertSame($setup->secretEncrypted, $account['totp_secret_encrypted'], 'The two-factor login stays.');
+        self::assertSame(['chef created admin', 'chef password_reset admin'], $this->log->lines());
+    }
+
+    public function testTheOwnPasswordIsNotReset(): void
+    {
+        try {
+            $this->management->resetPassword($this->chief, 'neues-passwort');
+            self::fail('The own password needs the current one (R23.3).');
+        } catch (AccountException $e) {
+            self::assertStringContainsString('Mein Konto', GermanText::of($e));
+        }
+        self::assertTrue((new PasswordHasher())->check('passwort-chef', (string) $this->accounts->find($this->chief)['password_hash']));
+        self::assertSame([], $this->log->lines());
+    }
+
+    public function testResetNeedsWriteAccessAndAnExistingAccount(): void
+    {
+        try {
+            $this->management->resetPassword(999, 'neues-passwort');
+            self::fail('Unknown account.');
+        } catch (AccountException $e) {
+            self::assertStringContainsString('999', GermanText::of($e));
+        }
+
+        $this->access->allowed = false;
+        $this->expectException(AccessDeniedException::class);
+        $this->management->resetPassword(999, 'neues-passwort');
     }
 
     // --- R23.6: 2FA-Einrichtung ---

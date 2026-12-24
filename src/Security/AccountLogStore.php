@@ -18,6 +18,7 @@ interface AccountLogStore
     public const REMOVED = 'removed';
     public const GRANTED = 'granted';
     public const REVOKED = 'revoked';
+    public const PASSWORD_RESET = 'password_reset';
 
     public function record(
         \DateTimeImmutable $at,
