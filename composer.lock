@@ -295,16 +295,16 @@
         },
         {
             "name": "mklkj/tinymce-i18n",
-            "version": "26.12.7",
+            "version": "26.12.15",
             "source": {
                 "type": "git",
                 "url": "https://github.com/mklkj/tinymce-i18n.git",
-                "reference": "228cac1c64aef41653b2ff54b1acc25300f4fd5c"
+                "reference": "fa750796c8630e8544d00c608797d3b9731e43cc"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/mklkj/tinymce-i18n/zipball/228cac1c64aef41653b2ff54b1acc25300f4fd5c",
-                "reference": "228cac1c64aef41653b2ff54b1acc25300f4fd5c",
+                "url": "https://api.github.com/repos/mklkj/tinymce-i18n/zipball/fa750796c8630e8544d00c608797d3b9731e43cc",
+                "reference": "fa750796c8630e8544d00c608797d3b9731e43cc",
                 "shasum": ""
             },
             "type": "library",
@@ -327,10 +327,10 @@
             ],
             "support": {
                 "issues": "https://github.com/mklkj/tinymce-i18n/issues",
-                "source": "https://github.com/mklkj/tinymce-i18n/tree/26.12.7"
+                "source": "https://github.com/mklkj/tinymce-i18n/tree/26.12.15"
             },
-            "time": "2026-12-08T09:19:01+00:00",
-            "published-time": "2026-12-08T09:20:06+00:00"
+            "time": "2026-12-15T08:46:44+00:00",
+            "published-time": "2026-12-15T08:47:11+00:00"
         },
         {
             "name": "mpdf/mpdf",
